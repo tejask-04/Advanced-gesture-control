@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">AirGesture Controller</string>
+    <string name="accessibility_service_label">AirGesture Touch Injector</string>
+    <string name="accessibility_service_description">Executes touchless swipes, scrolls, back navigation, and shows a compact status pill.</string>
+</resources>
