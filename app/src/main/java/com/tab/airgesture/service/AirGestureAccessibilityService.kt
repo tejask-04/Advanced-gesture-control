@@ -142,7 +142,7 @@ class AirGestureAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updatePill(state: ControllerState) {
+    private fun updatePill(state: ControllerState, lastAction: String) {
         val tv = pillView ?: return
         if (state == ControllerState.STOPPED) {
             tv.visibility = android.view.View.GONE
@@ -153,7 +153,7 @@ class AirGestureAccessibilityService : AccessibilityService() {
             ControllerState.IDLE -> "IDLE (Palm 0.5s)" to Color.argb(170, 45, 50, 60)
             ControllerState.ARMED -> "ARMED" to Color.argb(200, 16, 138, 86)
             ControllerState.PINCH_DRAG -> "VOL DRAG" to Color.argb(210, 22, 114, 210)
-            ControllerState.COOLDOWN -> "COOLDOWN" to Color.argb(190, 180, 110, 20)
+            ControllerState.COOLDOWN -> lastAction to Color.argb(200, 180, 110, 20)
             ControllerState.PAUSED_CAMERA_IN_USE -> "CAM BUSY" to Color.argb(190, 175, 45, 45)
             ControllerState.PAUSED_USER, ControllerState.PAUSED_SCREEN_OFF -> "PAUSED" to Color.argb(160, 70, 70, 75)
             ControllerState.STOPPED -> "" to Color.TRANSPARENT
