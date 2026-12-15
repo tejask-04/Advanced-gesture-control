@@ -10,6 +10,7 @@ import kotlin.math.max
 
 class GestureClassifier {
     private val smoother = LandmarkOneEuroSmoother()
+    private val history = ArrayDeque<Pair<Long, Point2D>>()
 
     private var state = ControllerState.IDLE
     private var stateEnteredAt = 0L
@@ -21,8 +22,7 @@ class GestureClassifier {
     private var pinchCandidateStartAt = 0L
 
     private var pinchAnchorY = 0f
-    private var anchorCenter: Point2D? = null
-    private var anchorTimestamp = 0L
+    private var lastVolTickAt = 0L
 
     data class Output(
         val state: ControllerState,
@@ -33,16 +33,16 @@ class GestureClassifier {
 
     fun resetToIdle(nowMs: Long) {
         smoother.reset()
+        history.clear()
         state = ControllerState.IDLE
         stateEnteredAt = nowMs
         clearHoldTimers()
-        anchorCenter = null
     }
 
     fun onNoHand(nowMs: Long): Output {
         smoother.reset()
+        history.clear()
         clearHoldTimers()
-        anchorCenter = null
         if (state != ControllerState.IDLE && nowMs - lastHandSeenAt > 4_000L) {
             state = ControllerState.IDLE
             stateEnteredAt = nowMs
@@ -65,7 +65,6 @@ class GestureClassifier {
             dist(pts[5], pts[17])
         ).coerceAtLeast(0.04f)
 
-        // Finger extension checks relative to wrist (0)
         val indexExt = isExtended(pts, tip = 8, pip = 6)
         val middleExt = isExtended(pts, tip = 12, pip = 10)
         val ringExt = isExtended(pts, tip = 16, pip = 14)
@@ -83,12 +82,16 @@ class GestureClassifier {
             (pts[0].y + pts[9].y) * 0.5f
         )
 
+        history.addLast(nowMs to handCenter)
+        while (history.isNotEmpty() && nowMs - history.first().first > 450L) {
+            history.removeFirst()
+        }
+
         if (state == ControllerState.COOLDOWN) {
             if (nowMs - stateEnteredAt >= config.cooldownMs) {
                 state = ControllerState.ARMED
                 stateEnteredAt = nowMs
-                anchorCenter = handCenter
-                anchorTimestamp = nowMs
+                history.clear()
             }
             return Output(state, null, pts, palmScale)
         }
@@ -100,8 +103,7 @@ class GestureClassifier {
                     state = ControllerState.ARMED
                     stateEnteredAt = nowMs
                     openPalmStartAt = 0L
-                    anchorCenter = handCenter
-                    anchorTimestamp = nowMs
+                    history.clear()
                 }
             } else {
                 openPalmStartAt = 0L
@@ -109,24 +111,24 @@ class GestureClassifier {
             return Output(state, null, pts, palmScale)
         }
 
-        // PINCH_DRAG mode (volume control)
+        // PINCH_DRAG mode: drag duration + distance ramp volume continuously
         if (state == ControllerState.PINCH_DRAG) {
             if (pinchRatio > 0.42f || isFist) {
                 state = ControllerState.ARMED
                 stateEnteredAt = nowMs
-                anchorCenter = handCenter
-                anchorTimestamp = nowMs
+                history.clear()
                 return Output(state, null, pts, palmScale)
             }
             val dy = pts[8].y - pinchAnchorY
-            val stepThreshold = palmScale * 0.16f
+            val deadzone = palmScale * 0.08f
             var volAction: GestureAction? = null
-            if (dy < -stepThreshold) {
-                pinchAnchorY = pts[8].y
-                volAction = GestureAction.VOLUME_UP
-            } else if (dy > stepThreshold) {
-                pinchAnchorY = pts[8].y
-                volAction = GestureAction.VOLUME_DOWN
+            if (abs(dy) > deadzone) {
+                val magnitude = ((abs(dy) - deadzone) / palmScale).coerceIn(0f, 1f)
+                val intervalMs = (320L - (magnitude * 210f).toLong()).coerceIn(110L, 320L)
+                if (nowMs - lastVolTickAt >= intervalMs) {
+                    lastVolTickAt = nowMs
+                    volAction = if (dy < 0) GestureAction.VOLUME_UP else GestureAction.VOLUME_DOWN
+                }
             }
             return Output(state, volAction, pts, palmScale)
         }
@@ -138,6 +140,7 @@ class GestureClassifier {
                 state = ControllerState.PINCH_DRAG
                 stateEnteredAt = nowMs
                 pinchAnchorY = pts[8].y
+                lastVolTickAt = 0L
                 clearHoldTimers()
                 return Output(state, null, pts, palmScale)
             }
@@ -163,21 +166,18 @@ class GestureClassifier {
             fistStartAt = 0L
         }
 
-        // Swipe velocity window (<= 400 ms)
-        val prev = anchorCenter
-        if (prev == null || nowMs - anchorTimestamp > 400L) {
-            anchorCenter = handCenter
-            anchorTimestamp = nowMs
-        } else if (!isPinchPosture && !isFist) {
-            val dx = handCenter.x - prev.x
-            val dy = handCenter.y - prev.y
+        // Sliding-window swipe detection
+        val oldest = history.firstOrNull()
+        if (oldest != null && nowMs - oldest.first >= 80L && !isPinchPosture && !isFist) {
+            val dx = handCenter.x - oldest.second.x
+            val dy = handCenter.y - oldest.second.y
             val thresh = palmScale * config.swipeThresholdPalm
 
-            if (abs(dx) > thresh && abs(dx) > abs(dy) * 1.35f && config.enableSwipeLeftRight) {
+            if (abs(dx) > thresh && abs(dx) > abs(dy) * 1.25f && config.enableSwipeLeftRight) {
                 val action = if (dx > 0) GestureAction.SWIPE_RIGHT else GestureAction.SWIPE_LEFT
                 return triggerCooldown(action, nowMs, pts, palmScale)
             }
-            if (abs(dy) > thresh && abs(dy) > abs(dx) * 1.35f && config.enableSwipeUpDown) {
+            if (abs(dy) > thresh && abs(dy) > abs(dx) * 1.25f && config.enableSwipeUpDown) {
                 val rawUp = dy < 0
                 val action = if (rawUp xor config.invertScroll) {
                     GestureAction.SWIPE_UP
@@ -200,7 +200,7 @@ class GestureClassifier {
         state = ControllerState.COOLDOWN
         stateEnteredAt = nowMs
         clearHoldTimers()
-        anchorCenter = null
+        history.clear()
         return Output(state, action, pts, palmScale)
     }
 
