@@ -1,0 +1,33 @@
+package com.tab.airgesture.service
+
+import com.tab.airgesture.model.GestureAction
+import com.tab.airgesture.model.GestureConfig
+import com.tab.airgesture.model.TelemetryState
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+object GestureActionBus {
+    private val _config = MutableStateFlow(GestureConfig())
+    val config = _config.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(TelemetryState())
+    val telemetry = _telemetry.asStateFlow()
+
+    private val _actions = MutableSharedFlow<GestureAction>(extraBufferCapacity = 16)
+    val actions = _actions.asSharedFlow()
+
+    fun updateConfig(transform: (GestureConfig) -> GestureConfig) {
+        _config.update(transform)
+    }
+
+    fun updateTelemetry(transform: (TelemetryState) -> TelemetryState) {
+        _telemetry.update(transform)
+    }
+
+    fun emitAction(action: GestureAction) {
+        _actions.tryEmit(action)
+    }
+}
