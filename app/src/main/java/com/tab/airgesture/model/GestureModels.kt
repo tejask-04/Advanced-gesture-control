@@ -25,17 +25,17 @@ enum class GestureAction {
 data class Point2D(val x: Float, val y: Float)
 
 data class GestureConfig(
-    val roiScale: Float = 0.72f,          // Central crop ratio for 12MP ultrawide
-    val armHoldMs: Long = 500L,           // Open palm hold to arm
-    val cooldownMs: Long = 900L,          // Post-action lockout
-    val swipeThresholdPalm: Float = 0.65f,// Displacement in palm widths
+    val roiScale: Float = 0.85f,           // Wider crop so swipes stay inside frame
+    val armHoldMs: Long = 500L,
+    val cooldownMs: Long = 850L,
+    val swipeThresholdPalm: Float = 0.48f, // Snappy swipe distance
     val invertScroll: Boolean = false,
     val enableSwipeLeftRight: Boolean = true,
     val enableSwipeUpDown: Boolean = true,
     val enablePinchVolume: Boolean = true,
     val enablePeacePlayPause: Boolean = true,
     val enableFistBack: Boolean = true,
-    val useGpuDelegate: Boolean = false,  // CPU default for Mali-G68 stability
+    val useGpuDelegate: Boolean = false,
     val showDebugLandmarks: Boolean = true
 )
 
