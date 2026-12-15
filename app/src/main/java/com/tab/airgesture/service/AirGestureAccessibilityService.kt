@@ -93,8 +93,8 @@ class AirGestureAccessibilityService : AccessibilityService() {
         // Stay away from edge nav bars (15% margin) and video scrubbers
         val cx = w * 0.5f
         val cy = h * 0.48f
-        val spanX = w * 0.34f
-        val spanY = h * 0.28f
+        val spanX = w * 0.38f
+        val spanY = h * 0.35f
 
         val path = Path()
         if (horizontal) {
@@ -109,7 +109,7 @@ class AirGestureAccessibilityService : AccessibilityService() {
             path.lineTo(cx, endY)
         }
 
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 190L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 240L)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
