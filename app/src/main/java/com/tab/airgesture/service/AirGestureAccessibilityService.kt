@@ -45,7 +45,7 @@ class AirGestureAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             GestureActionBus.telemetry.collectLatest { t ->
-                updatePill(t.state)
+                updatePill(t.state, t.lastAction)
             }
         }
     }
