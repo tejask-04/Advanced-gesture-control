@@ -185,14 +185,6 @@ class AirGestureCameraService : LifecycleService() {
                 )
                 boundCamera = camera
 
-                // Mild digital zoom on 12MP ultrawide lens if supported
-                camera.cameraInfo.zoomState.observe(this) { zs ->
-                    val target = 1.35f.coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
-                    if (zs.zoomRatio < 1.05f && target > 1.05f) {
-                        camera.cameraControl.setZoomRatio(target)
-                    }
-                }
-
                 camera.cameraInfo.cameraState.observe(this) { camState ->
                     if (camState.type == CameraState.Type.CLOSED && camState.error != null) {
                         GestureActionBus.updateTelemetry {
