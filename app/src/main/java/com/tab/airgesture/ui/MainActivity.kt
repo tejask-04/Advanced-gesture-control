@@ -240,7 +240,7 @@ fun AirGestureDashboard() {
                 Slider(
                     value = config.swipeThresholdPalm,
                     onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeThresholdPalm = v) } },
-                    valueRange = 0.35f..1.4f
+                    valueRange = 0.25f..1.10f
                 )
 
                 Text("Cooldown Lockout: ${config.cooldownMs} ms")
