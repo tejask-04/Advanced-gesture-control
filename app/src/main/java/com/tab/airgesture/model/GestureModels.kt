@@ -28,7 +28,7 @@ data class GestureConfig(
     val roiScale: Float = 0.72f,          // Central crop ratio for 12MP ultrawide
     val armHoldMs: Long = 500L,           // Open palm hold to arm
     val cooldownMs: Long = 900L,          // Post-action lockout
-    val swipeThresholdPalm: Float = 1.15f,// Displacement in palm widths
+    val swipeThresholdPalm: Float = 0.65f,// Displacement in palm widths
     val invertScroll: Boolean = false,
     val enableSwipeLeftRight: Boolean = true,
     val enableSwipeUpDown: Boolean = true,
