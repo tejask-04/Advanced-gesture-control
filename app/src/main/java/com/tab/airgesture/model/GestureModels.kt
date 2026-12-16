@@ -24,11 +24,23 @@ enum class GestureAction {
 
 data class Point2D(val x: Float, val y: Float)
 
+data class LearnedWeights(
+    val swipeMultiplier: Float = 0.48f,      // Bounds: 0.32..0.85
+    val pinchEnterThreshold: Float = 0.28f,  // Bounds: 0.20..0.38
+    val extendMinRatio: Float = 1.04f,       // Bounds: 1.02..1.16
+    val curlMaxRatio: Float = 0.96f,         // Bounds: 0.84..0.97
+    val filterMinCutoff: Float = 1.40f,      // Bounds: 0.75..2.20 Hz
+    val filterBeta: Float = 0.12f,           // Bounds: 0.05..0.22
+    val avgPalmScale: Float = 0.18f,
+    val samplesLearned: Int = 0
+)
+
 data class GestureConfig(
-    val roiScale: Float = 0.85f,           // Wider crop so swipes stay inside frame
+    val roiScale: Float = 0.85f,
     val armHoldMs: Long = 500L,
     val cooldownMs: Long = 850L,
-    val swipeThresholdPalm: Float = 0.48f, // Snappy swipe distance
+    val swipeThresholdPalm: Float = 0.48f,
+    val autoLearnWeights: Boolean = true,
     val invertScroll: Boolean = false,
     val enableSwipeLeftRight: Boolean = true,
     val enableSwipeUpDown: Boolean = true,
@@ -47,5 +59,6 @@ data class TelemetryState(
     val lastAction: String = "None",
     val landmarks: List<Point2D> = emptyList(),
     val palmScale: Float = 0f,
+    val learnedWeights: LearnedWeights = LearnedWeights(),
     val isAccessibilityConnected: Boolean = false
 )
