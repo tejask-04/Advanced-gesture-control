@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.tab.airgesture.model.ControllerState
 import com.tab.airgesture.ui.MainActivity
+import com.tab.airgesture.vision.AdaptiveWeightManager
 import com.tab.airgesture.vision.GestureClassifier
 import com.tab.airgesture.vision.HandLandmarkerEngine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -36,7 +37,8 @@ import java.util.concurrent.Executors
 class AirGestureCameraService : LifecycleService() {
 
     private val analyzerExecutor = Executors.newSingleThreadExecutor()
-    private val classifier = GestureClassifier()
+    private lateinit var weightManager: AdaptiveWeightManager
+    private lateinit var classifier: GestureClassifier
     private lateinit var engine: HandLandmarkerEngine
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -66,12 +68,23 @@ class AirGestureCameraService : LifecycleService() {
         createNotificationChannel()
         startForegroundCompat()
 
+        weightManager = AdaptiveWeightManager(this)
+        classifier = GestureClassifier(weightManager)
+        GestureActionBus.updateTelemetry { it.copy(learnedWeights = weightManager.current) }
+
+        lifecycleScope.launch {
+            GestureActionBus.resetWeightsEvents.collect {
+                val reset = weightManager.reset()
+                GestureActionBus.updateTelemetry { it.copy(learnedWeights = reset) }
+            }
+        }
+
         engine = HandLandmarkerEngine(this) { points, latencyMs, delegateName ->
             val now = SystemClock.uptimeMillis()
             val cfg = GestureActionBus.config.value
 
             val out = if (points.isEmpty()) {
-                classifier.onNoHand(now)
+                classifier.onNoHand(now, cfg.cooldownMs)
             } else {
                 classifier.process(points, now, cfg)
             }
@@ -93,7 +106,8 @@ class AirGestureCameraService : LifecycleService() {
                     fps = currentFps,
                     lastAction = out.action?.name ?: it.lastAction,
                     landmarks = out.smoothedLandmarks,
-                    palmScale = out.palmScale
+                    palmScale = out.palmScale,
+                    learnedWeights = weightManager.current
                 )
             }
         }
