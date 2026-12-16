@@ -183,7 +183,7 @@ class AirGestureCameraService : LifecycleService() {
                     }
                     val now = SystemClock.uptimeMillis()
                     val currentState = GestureActionBus.telemetry.value.state
-                    val minIntervalMs = if (currentState == ControllerState.IDLE) 95L else 40L
+                    val minIntervalMs = if (currentState == ControllerState.IDLE) 90L else 25L
                     if (now - lastAnalyzedFrameMs < minIntervalMs) {
                         proxy.close()
                         return@setAnalyzer
