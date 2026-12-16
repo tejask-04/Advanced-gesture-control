@@ -29,6 +29,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.tab.airgesture.model.ControllerState
@@ -51,14 +54,32 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AirGestureDashboard() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val telemetry by GestureActionBus.telemetry.collectAsStateWithLifecycle()
     val config by GestureActionBus.config.collectAsStateWithLifecycle()
+
+    val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
 
     var hasCamera by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
         )
+    }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(powerManager.isIgnoringBatteryOptimizations(context.packageName))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                isBatteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -68,9 +89,6 @@ fun AirGestureDashboard() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
     }
-
-    val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
-    val isBatteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
 
     Column(
         modifier = Modifier
@@ -140,7 +158,11 @@ fun AirGestureDashboard() {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Permissions & One UI Setup", style = MaterialTheme.typography.titleMedium)
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(if (hasCamera) "Camera: Granted" else "Camera: Required")
                     if (!hasCamera) {
                         Button(onClick = {
@@ -155,7 +177,11 @@ fun AirGestureDashboard() {
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(if (telemetry.isAccessibilityConnected) "Accessibility: Active" else "Accessibility: Disabled")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
@@ -172,7 +198,11 @@ fun AirGestureDashboard() {
                 }
 
                 if (!isBatteryUnrestricted) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text("One UI Battery: Restricted")
                         OutlinedButton(onClick = {
                             context.startActivity(
@@ -224,10 +254,26 @@ fun AirGestureDashboard() {
             }
         }
 
-        // Calibration Sliders & Toggles
+        // Self-Learning & Calibration
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Calibration", style = MaterialTheme.typography.titleMedium)
+                Text("Self-Learning & Calibration", style = MaterialTheme.typography.titleMedium)
+
+                val lw = telemetry.learnedWeights
+                ToggleRow("Self-Learning Weights (Auto)", config.autoLearnWeights) { v ->
+                    GestureActionBus.updateConfig { it.copy(autoLearnWeights = v) }
+                }
+                Text(
+                    "Learned: Swipe=${"%.2f".format(lw.swipeMultiplier)}x • Pinch=${"%.2f".format(lw.pinchEnterThreshold)} • " +
+                        "Filter=${"%.2f".format(lw.filterMinCutoff)}Hz • Curl<${"%.2f".format(lw.curlMaxRatio)} (${lw.samplesLearned} samples)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF94A3B8)
+                )
+                OutlinedButton(onClick = { GestureActionBus.requestResetWeights() }) {
+                    Text("Reset Learned Profile")
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                 Text("Ultrawide ROI Crop: ${(config.roiScale * 100).toInt()}%")
                 Slider(
@@ -236,7 +282,7 @@ fun AirGestureDashboard() {
                     valueRange = 0.50f..1.0f
                 )
 
-                Text("Swipe Sensitivity (Palm Widths): ${"%.2f".format(config.swipeThresholdPalm)}x")
+                Text("Manual Swipe Sensitivity (when Auto is OFF): ${"%.2f".format(config.swipeThresholdPalm)}x")
                 Slider(
                     value = config.swipeThresholdPalm,
                     onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeThresholdPalm = v) } },
