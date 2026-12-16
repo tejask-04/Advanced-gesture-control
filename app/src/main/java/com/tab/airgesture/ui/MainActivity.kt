@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -153,6 +154,28 @@ fun AirGestureDashboard() {
             }
         }
 
+        // Built-in Horizontal Carousel + Vertical Scroll Sandbox
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Swipe Test Strip (Flick Left/Right or Up/Down)", style = MaterialTheme.typography.titleSmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(15) { index ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 140.dp, height = 76.dp)
+                                .background(
+                                    if (index % 2 == 0) Color(0xFF1E3A5F) else Color(0xFF284B63),
+                                    RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Card #${index + 1}", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
         // Permissions & One UI Setup
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -224,7 +247,7 @@ fun AirGestureDashboard() {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp)
+                            .height(200.dp)
                             .background(Color(0xFF12141A), RoundedCornerShape(12.dp))
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -260,12 +283,12 @@ fun AirGestureDashboard() {
                 Text("Self-Learning & Calibration", style = MaterialTheme.typography.titleMedium)
 
                 val lw = telemetry.learnedWeights
-                ToggleRow("Self-Learning Weights (Auto)", config.autoLearnWeights) { v ->
+                ToggleRow("Auto-Learn Jitter & Anatomy", config.autoLearnWeights) { v ->
                     GestureActionBus.updateConfig { it.copy(autoLearnWeights = v) }
                 }
                 Text(
-                    "Learned: Swipe=${"%.2f".format(lw.swipeMultiplier)}x • Pinch=${"%.2f".format(lw.pinchEnterThreshold)} • " +
-                        "Filter=${"%.2f".format(lw.filterMinCutoff)}Hz • Curl<${"%.2f".format(lw.curlMaxRatio)} (${lw.samplesLearned} samples)",
+                    "Learned: Filter=${"%.2f".format(lw.filterMinCutoff)}Hz • Pinch=${"%.2f".format(lw.pinchEnterThreshold)} • " +
+                        "Curl<${"%.2f".format(lw.curlMaxRatio)} (${lw.samplesLearned} samples)",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF94A3B8)
                 )
@@ -282,11 +305,11 @@ fun AirGestureDashboard() {
                     valueRange = 0.50f..1.0f
                 )
 
-                Text("Manual Swipe Sensitivity (when Auto is OFF): ${"%.2f".format(config.swipeThresholdPalm)}x")
+                Text("Flick Travel Threshold: ${"%.2f".format(config.swipeThresholdPalm)}x palm")
                 Slider(
                     value = config.swipeThresholdPalm,
                     onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeThresholdPalm = v) } },
-                    valueRange = 0.25f..1.10f
+                    valueRange = 0.25f..0.90f
                 )
 
                 Text("Cooldown Lockout: ${config.cooldownMs} ms")
