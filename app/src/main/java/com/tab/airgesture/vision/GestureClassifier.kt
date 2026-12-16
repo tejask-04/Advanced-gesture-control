@@ -12,7 +12,7 @@ class GestureClassifier(
     private val weightManager: AdaptiveWeightManager
 ) {
     private val smoother = LandmarkOneEuroSmoother()
-    private val history = ArrayDeque<Pair<Long, Point2D>>()
+    private val trail = ArrayDeque<Pair<Long, Point2D>>()
 
     private var state = ControllerState.IDLE
     private var stateEnteredAt = 0L
@@ -22,6 +22,10 @@ class GestureClassifier(
     private var peaceStartAt = 0L
     private var fistStartAt = 0L
     private var pinchCandidateStartAt = 0L
+
+    // Velocity-gated swipe + settle-lock
+    private var swipeStart: Pair<Long, Point2D>? = null
+    private var settledSinceMs: Long = 0L
 
     private var pinchAnchorY = 0f
     private var lastVolTickAt = 0L
@@ -36,7 +40,9 @@ class GestureClassifier(
 
     fun resetToIdle(nowMs: Long) {
         smoother.reset()
-        history.clear()
+        trail.clear()
+        swipeStart = null
+        settledSinceMs = 0L
         prevRawKnuckle = null
         state = ControllerState.IDLE
         stateEnteredAt = nowMs
@@ -45,7 +51,9 @@ class GestureClassifier(
 
     fun onNoHand(nowMs: Long, cooldownMs: Long): Output {
         smoother.reset()
-        history.clear()
+        trail.clear()
+        swipeStart = null
+        settledSinceMs = 0L
         prevRawKnuckle = null
         clearHoldTimers()
         weightManager.tick(nowMs, cooldownMs)
@@ -80,7 +88,6 @@ class GestureClassifier(
         val extThreshold = if (config.autoLearnWeights) weights.extendMinRatio else 1.04f
         val curlThreshold = if (config.autoLearnWeights) weights.curlMaxRatio else 0.96f
         val pinchThreshold = if (config.autoLearnWeights) weights.pinchEnterThreshold else 0.28f
-        val swipeThresholdFactor = if (config.autoLearnWeights) weights.swipeMultiplier else config.swipeThresholdPalm
 
         val rIndex = ratio(pts, 8, 6)
         val rMiddle = ratio(pts, 12, 10)
@@ -103,19 +110,27 @@ class GestureClassifier(
         val pinchRatio = dist(pts[4], pts[8]) / palmScale
         val isPinchPosture = pinchRatio < pinchThreshold && middleExt && ringExt
 
+        // Instantaneous velocity over ~90 ms lookback (in palm-widths / second)
         val trackPoint = pts[9]
-        history.addLast(nowMs to trackPoint)
-        while (history.isNotEmpty() && nowMs - history.first().first > 380L) {
-            history.removeFirst()
+        trail.addLast(nowMs to trackPoint)
+        while (trail.isNotEmpty() && nowMs - trail.first().first > 260L) {
+            trail.removeFirst()
         }
 
-        val oldest = history.firstOrNull()
-        val windowDx = if (oldest != null) trackPoint.x - oldest.second.x else 0f
-        val windowDy = if (oldest != null) trackPoint.y - oldest.second.y else 0f
-        val windowMove = hypot(windowDx, windowDy)
-        val isStationary = windowMove < palmScale * 0.25f
+        val velRef = trail.lastOrNull { (t, _) -> nowMs - t >= 65L } ?: trail.firstOrNull()
+        var vx = 0f
+        var vy = 0f
+        var speed = 0f
+        if (velRef != null && nowMs - velRef.first >= 30L) {
+            val dtSec = (nowMs - velRef.first) / 1000f
+            vx = (trackPoint.x - velRef.second.x) / palmScale / dtSec
+            vy = (trackPoint.y - velRef.second.y) / palmScale / dtSec
+            speed = hypot(vx, vy)
+        }
 
-        // Learn resting camera/lighting noise when hand is stationary
+        val isStationary = speed < 0.45f
+
+        // Learn resting jitter when hand is steady
         val lastRaw = prevRawKnuckle
         prevRawKnuckle = rawMirrored[9]
         if (config.autoLearnWeights && isStationary && lastRaw != null) {
@@ -125,11 +140,21 @@ class GestureClassifier(
             }
         }
 
+        // COOLDOWN + Settle-Lock: wait for cooldown AND hand to stop moving back to center
         if (state == ControllerState.COOLDOWN) {
-            if (nowMs - stateEnteredAt >= config.cooldownMs) {
+            if (speed < 0.70f) {
+                if (settledSinceMs == 0L) settledSinceMs = nowMs
+            } else {
+                settledSinceMs = 0L
+            }
+            val cooldownDone = nowMs - stateEnteredAt >= config.cooldownMs
+            val handSettled = settledSinceMs != 0L && (nowMs - settledSinceMs >= 160L)
+            if (cooldownDone && handSettled) {
                 state = ControllerState.ARMED
                 stateEnteredAt = nowMs
-                history.clear()
+                swipeStart = null
+                settledSinceMs = 0L
+                trail.clear()
             }
             return Output(state, null, pts, palmScale)
         }
@@ -144,7 +169,8 @@ class GestureClassifier(
                     state = ControllerState.ARMED
                     stateEnteredAt = nowMs
                     openPalmStartAt = 0L
-                    history.clear()
+                    swipeStart = null
+                    trail.clear()
                 }
             } else {
                 openPalmStartAt = 0L
@@ -156,7 +182,8 @@ class GestureClassifier(
             if (pinchRatio > (pinchThreshold + 0.14f) || allFourCurled) {
                 state = ControllerState.ARMED
                 stateEnteredAt = nowMs
-                history.clear()
+                swipeStart = null
+                trail.clear()
                 return Output(state, null, pts, palmScale)
             }
             if (config.autoLearnWeights && (nowMs - stateEnteredAt) > 400L) {
@@ -176,27 +203,46 @@ class GestureClassifier(
             return Output(state, volAction, pts, palmScale)
         }
 
-        // 1. Swipes (any relaxed/open posture)
-        if (oldest != null && nowMs - oldest.first >= 90L) {
-            val thresh = palmScale * swipeThresholdFactor
-            if (abs(windowDx) > thresh && abs(windowDx) > abs(windowDy) * 1.2f && config.enableSwipeLeftRight) {
-                val action = if (windowDx > 0) GestureAction.SWIPE_RIGHT else GestureAction.SWIPE_LEFT
-                if (config.autoLearnWeights) {
-                    weightManager.observeSwipe(action, abs(windowDx) / palmScale, config.cooldownMs)
-                }
-                return triggerCooldown(action, nowMs, pts, palmScale)
+        // 1. Velocity-Gated Motion-Segment Swipe Detection (immune to wind-up & slow drift)
+        val anchor = swipeStart
+        if (anchor == null) {
+            if (speed >= 1.30f && velRef != null) {
+                swipeStart = velRef
+                clearHoldTimers()
             }
-            if (abs(windowDy) > thresh && abs(windowDy) > abs(windowDx) * 1.2f && config.enableSwipeUpDown) {
-                val rawUp = windowDy < 0
-                val action = if (rawUp xor config.invertScroll) GestureAction.SWIPE_UP else GestureAction.SWIPE_DOWN
-                if (config.autoLearnWeights) {
-                    weightManager.observeSwipe(action, abs(windowDy) / palmScale, config.cooldownMs)
+        } else {
+            val elapsed = nowMs - anchor.first
+            if (elapsed > 360L || speed < 0.50f) {
+                swipeStart = null
+            } else {
+                val dx = (trackPoint.x - anchor.second.x) / palmScale
+                val dy = (trackPoint.y - anchor.second.y) / palmScale
+                val sameDirection = (dx * vx + dy * vy) > 0f
+                val minTravel = config.swipeThresholdPalm
+
+                if (sameDirection) {
+                    if (abs(dx) >= minTravel && abs(dx) > abs(dy) * 1.75f && config.enableSwipeLeftRight) {
+                        val action = if (dx > 0) GestureAction.SWIPE_RIGHT else GestureAction.SWIPE_LEFT
+                        return triggerCooldown(action, nowMs, pts, palmScale)
+                    }
+                    if (abs(dy) >= minTravel && abs(dy) > abs(dx) * 1.75f && config.enableSwipeUpDown) {
+                        // dy > 0 means hand flicked DOWN -> scroll DOWN (unless inverted)
+                        val handDown = dy > 0
+                        val action = if (handDown xor config.invertScroll) {
+                            GestureAction.SWIPE_DOWN
+                        } else {
+                            GestureAction.SWIPE_UP
+                        }
+                        return triggerCooldown(action, nowMs, pts, palmScale)
+                    }
+                } else {
+                    // Direction reversed mid-motion (cancelled wind-up)
+                    swipeStart = null
                 }
-                return triggerCooldown(action, nowMs, pts, palmScale)
             }
         }
 
-        // 2. Stationary holds
+        // 2. Stationary holds (only when not moving)
         if (!isStationary) {
             clearHoldTimers()
             return Output(state, null, pts, palmScale)
@@ -209,6 +255,7 @@ class GestureClassifier(
                 stateEnteredAt = nowMs
                 pinchAnchorY = pts[8].y
                 lastVolTickAt = 0L
+                swipeStart = null
                 clearHoldTimers()
                 return Output(state, null, pts, palmScale)
             }
@@ -248,8 +295,10 @@ class GestureClassifier(
     ): Output {
         state = ControllerState.COOLDOWN
         stateEnteredAt = nowMs
+        swipeStart = null
+        settledSinceMs = 0L
         clearHoldTimers()
-        history.clear()
+        trail.clear()
         return Output(state, action, pts, palmScale)
     }
 
