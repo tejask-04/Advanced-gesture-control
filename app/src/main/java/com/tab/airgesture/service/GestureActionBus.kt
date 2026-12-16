@@ -19,6 +19,9 @@ object GestureActionBus {
     private val _actions = MutableSharedFlow<GestureAction>(extraBufferCapacity = 16)
     val actions = _actions.asSharedFlow()
 
+    private val _resetWeightsEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val resetWeightsEvents = _resetWeightsEvents.asSharedFlow()
+
     fun updateConfig(transform: (GestureConfig) -> GestureConfig) {
         _config.update(transform)
     }
@@ -29,5 +32,9 @@ object GestureActionBus {
 
     fun emitAction(action: GestureAction) {
         _actions.tryEmit(action)
+    }
+
+    fun requestResetWeights() {
+        _resetWeightsEvents.tryEmit(Unit)
     }
 }
