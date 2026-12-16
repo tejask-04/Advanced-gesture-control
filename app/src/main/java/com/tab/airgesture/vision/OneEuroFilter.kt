@@ -5,13 +5,18 @@ import kotlin.math.PI
 import kotlin.math.abs
 
 class OneEuroFilter1D(
-    private val minCutoff: Float = 1.2f,
-    private val beta: Float = 0.08f,
+    private var minCutoff: Float = 1.4f,
+    private var beta: Float = 0.12f,
     private val dCutoff: Float = 1.0f
 ) {
     private var prevValue: Float? = null
     private var prevDerivative: Float = 0f
     private var prevTimestampMs: Long = 0L
+
+    fun updateParams(minCutoff: Float, beta: Float) {
+        this.minCutoff = minCutoff
+        this.beta = beta
+    }
 
     fun reset() {
         prevValue = null
@@ -51,8 +56,15 @@ class OneEuroFilter1D(
 }
 
 class LandmarkOneEuroSmoother {
-    private val xFilters = Array(21) { OneEuroFilter1D(minCutoff = 1.4f, beta = 0.12f) }
-    private val yFilters = Array(21) { OneEuroFilter1D(minCutoff = 1.4f, beta = 0.12f) }
+    private val xFilters = Array(21) { OneEuroFilter1D() }
+    private val yFilters = Array(21) { OneEuroFilter1D() }
+
+    fun updateParams(minCutoff: Float, beta: Float) {
+        for (i in 0 until 21) {
+            xFilters[i].updateParams(minCutoff, beta)
+            yFilters[i].updateParams(minCutoff, beta)
+        }
+    }
 
     fun reset() {
         for (i in 0 until 21) {
