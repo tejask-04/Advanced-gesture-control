@@ -65,8 +65,10 @@ class AirGestureAccessibilityService : AccessibilityService() {
         when (action) {
             GestureAction.SWIPE_LEFT -> dispatchSwipe(horizontal = true, positive = false)
             GestureAction.SWIPE_RIGHT -> dispatchSwipe(horizontal = true, positive = true)
-            GestureAction.SWIPE_UP -> dispatchSwipe(horizontal = false, positive = false)
-            GestureAction.SWIPE_DOWN -> dispatchSwipe(horizontal = false, positive = true)
+            // SWIPE_DOWN = scroll down page -> drag finger from bottom toward top (positive = false)
+            GestureAction.SWIPE_DOWN -> dispatchSwipe(horizontal = false, positive = false)
+            // SWIPE_UP = scroll up page -> drag finger from top toward bottom (positive = true)
+            GestureAction.SWIPE_UP -> dispatchSwipe(horizontal = false, positive = true)
             GestureAction.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
             GestureAction.PLAY_PAUSE -> sendMediaPlayPause()
             GestureAction.VOLUME_UP -> audioManager.adjustStreamVolume(
@@ -90,11 +92,10 @@ class AirGestureAccessibilityService : AccessibilityService() {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
 
-        // Stay away from edge nav bars (15% margin) and video scrubbers
         val cx = w * 0.5f
-        val cy = h * 0.48f
-        val spanX = w * 0.38f
-        val spanY = h * 0.35f
+        val cy = h * 0.50f
+        val spanX = w * 0.44f
+        val spanY = h * 0.42f
 
         val path = Path()
         if (horizontal) {
@@ -109,7 +110,7 @@ class AirGestureAccessibilityService : AccessibilityService() {
             path.lineTo(cx, endY)
         }
 
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 240L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 280L)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
@@ -149,11 +150,20 @@ class AirGestureAccessibilityService : AccessibilityService() {
             return
         }
         tv.visibility = android.view.View.VISIBLE
+        val niceAction = when (lastAction) {
+            "SWIPE_LEFT" -> "← NEXT"
+            "SWIPE_RIGHT" -> "PREV →"
+            "SWIPE_DOWN" -> "↓ SCROLL DOWN"
+            "SWIPE_UP" -> "↑ SCROLL UP"
+            "PLAY_PAUSE" -> "▶/⏸ MEDIA"
+            "BACK" -> "← BACK"
+            else -> lastAction
+        }
         val (label, bg) = when (state) {
             ControllerState.IDLE -> "IDLE (Palm 0.5s)" to Color.argb(170, 45, 50, 60)
-            ControllerState.ARMED -> "ARMED" to Color.argb(200, 16, 138, 86)
+            ControllerState.ARMED -> "READY" to Color.argb(200, 16, 138, 86)
             ControllerState.PINCH_DRAG -> "VOL DRAG" to Color.argb(210, 22, 114, 210)
-            ControllerState.COOLDOWN -> lastAction to Color.argb(200, 180, 110, 20)
+            ControllerState.COOLDOWN -> niceAction to Color.argb(210, 200, 115, 20)
             ControllerState.PAUSED_CAMERA_IN_USE -> "CAM BUSY" to Color.argb(190, 175, 45, 45)
             ControllerState.PAUSED_USER, ControllerState.PAUSED_SCREEN_OFF -> "PAUSED" to Color.argb(160, 70, 70, 75)
             ControllerState.STOPPED -> "" to Color.TRANSPARENT
