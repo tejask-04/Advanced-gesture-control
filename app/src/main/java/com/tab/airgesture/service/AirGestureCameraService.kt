@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.tab.airgesture.model.CalibrationTarget
 import com.tab.airgesture.model.ControllerState
 import com.tab.airgesture.ui.MainActivity
 import com.tab.airgesture.vision.AdaptiveWeightManager
@@ -79,6 +80,18 @@ class AirGestureCameraService : LifecycleService() {
             }
         }
 
+        lifecycleScope.launch {
+            GestureActionBus.applyCalibrationEvents.collect { p ->
+                val updated = weightManager.applyCalibrated(
+                    extendMinRatio = p.extendMinRatio,
+                    curlMaxRatio = p.curlMaxRatio,
+                    pinchEnterThreshold = p.pinchEnterThreshold,
+                    swipeMultiplier = p.swipeMultiplier
+                )
+                GestureActionBus.updateTelemetry { it.copy(learnedWeights = updated) }
+            }
+        }
+
         engine = HandLandmarkerEngine(this) { points, latencyMs, delegateName ->
             val now = SystemClock.uptimeMillis()
             val cfg = GestureActionBus.config.value
@@ -89,7 +102,10 @@ class AirGestureCameraService : LifecycleService() {
                 classifier.process(points, now, cfg)
             }
 
-            out.action?.let { GestureActionBus.emitAction(it) }
+            // Suppress real touch injection while calibrating
+            if (cfg.calibrationTarget == CalibrationTarget.NONE) {
+                out.action?.let { GestureActionBus.emitAction(it) }
+            }
 
             fpsFrames++
             if (now - fpsWindowStart >= 1_000L) {
@@ -107,6 +123,7 @@ class AirGestureCameraService : LifecycleService() {
                     lastAction = out.action?.name ?: it.lastAction,
                     landmarks = out.smoothedLandmarks,
                     palmScale = out.palmScale,
+                    measurement = out.measurement,
                     learnedWeights = weightManager.current
                 )
             }
@@ -183,7 +200,8 @@ class AirGestureCameraService : LifecycleService() {
                     }
                     val now = SystemClock.uptimeMillis()
                     val currentState = GestureActionBus.telemetry.value.state
-                    val minIntervalMs = if (currentState == ControllerState.IDLE) 90L else 25L
+                    val isCalibrating = GestureActionBus.config.value.calibrationTarget != CalibrationTarget.NONE
+                    val minIntervalMs = if (currentState == ControllerState.IDLE && !isCalibrating) 90L else 25L
                     if (now - lastAnalyzedFrameMs < minIntervalMs) {
                         proxy.close()
                         return@setAnalyzer
@@ -280,7 +298,7 @@ class AirGestureCameraService : LifecycleService() {
         engine.close()
         analyzerExecutor.shutdown()
         GestureActionBus.updateTelemetry {
-            it.copy(state = ControllerState.STOPPED, landmarks = emptyList(), fps = 0)
+            it.copy(state = ControllerState.STOPPED, landmarks = emptyList(), fps = 0, measurement = null)
         }
     }
 
