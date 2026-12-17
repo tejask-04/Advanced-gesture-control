@@ -92,19 +92,15 @@ fun rememberCalibrationHolder(telemetry: TelemetryState, config: GestureConfig):
                     holder.calibSamples = updated
                     holder.statusMsg = "Hold steady: ${updated.size}/16 frames"
                     if (updated.size >= 16) {
-                        val avg = updated.average().toFloat()
-                        val calibratedExt = (avg * 0.90f).coerceIn(1.02f, 1.15f)
+                        val calibratedExt = (updated.average().toFloat() * 0.90f).coerceIn(1.02f, 1.15f)
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(extendMinRatio = calibratedExt))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.SWIPE_VERTICAL -> {
-                if (now - holder.lastFlickCapturedMs > 450L &&
-                    m.speedPalmPerSec > 0.95f &&
-                    abs(m.vy) > abs(m.vx) * 1.4f &&
-                    abs(m.trailDyPalm) > 0.25f
+                if (now - holder.lastFlickCapturedMs > 450L && m.speedPalmPerSec > 0.95f &&
+                    abs(m.vy) > abs(m.vx) * 1.4f && abs(m.trailDyPalm) > 0.25f
                 ) {
                     holder.lastFlickCapturedMs = now
                     val speeds = holder.swipePeaksSpeed + m.speedPalmPerSec
@@ -115,20 +111,15 @@ fun rememberCalibrationHolder(telemetry: TelemetryState, config: GestureConfig):
                     if (speeds.size >= 2) {
                         val minSpeed = (speeds.average().toFloat() * 0.52f).coerceIn(0.95f, 1.85f)
                         val travel = (travels.average().toFloat() * 0.65f).coerceIn(0.28f, 0.72f)
-                        GestureActionBus.updateConfig {
-                            it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel)
-                        }
+                        GestureActionBus.updateConfig { it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel) }
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(swipeMultiplier = travel))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.SWIPE_HORIZONTAL -> {
-                if (now - holder.lastFlickCapturedMs > 450L &&
-                    m.speedPalmPerSec > 0.95f &&
-                    abs(m.vx) > abs(m.vy) * 1.4f &&
-                    abs(m.trailDxPalm) > 0.25f
+                if (now - holder.lastFlickCapturedMs > 450L && m.speedPalmPerSec > 0.95f &&
+                    abs(m.vx) > abs(m.vy) * 1.4f && abs(m.trailDxPalm) > 0.25f
                 ) {
                     holder.lastFlickCapturedMs = now
                     val speeds = holder.swipePeaksSpeed + m.speedPalmPerSec
@@ -137,34 +128,27 @@ fun rememberCalibrationHolder(telemetry: TelemetryState, config: GestureConfig):
                     holder.swipePeaksTravel = travels
                     holder.statusMsg = "Captured horizontal flick ${speeds.size}/2"
                     if (speeds.size >= 2) {
-                        val minSpeed = ((config.swipeMinSpeed + speeds.average().toFloat() * 0.52f) * 0.5f)
-                            .coerceIn(0.95f, 1.85f)
-                        val travel = ((config.swipeThresholdPalm + travels.average().toFloat() * 0.65f) * 0.5f)
-                            .coerceIn(0.28f, 0.72f)
-                        GestureActionBus.updateConfig {
-                            it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel)
-                        }
+                        val minSpeed = ((config.swipeMinSpeed + speeds.average().toFloat() * 0.52f) * 0.5f).coerceIn(0.95f, 1.85f)
+                        val travel = ((config.swipeThresholdPalm + travels.average().toFloat() * 0.65f) * 0.5f).coerceIn(0.28f, 0.72f)
+                        GestureActionBus.updateConfig { it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel) }
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(swipeMultiplier = travel))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.PINCH -> {
                 if (m.speedPalmPerSec < 0.65f && m.pinchRatio < 0.42f) {
                     val updated = holder.calibSamples + m.pinchRatio
                     holder.calibSamples = updated
                     holder.statusMsg = "Hold pinch steady: ${updated.size}/16 frames"
                     if (updated.size >= 16) {
-                        val avgPinch = updated.average().toFloat()
-                        val thresh = (avgPinch + 0.08f).coerceIn(0.20f, 0.38f)
+                        val thresh = (updated.average().toFloat() + 0.08f).coerceIn(0.20f, 0.38f)
                         GestureActionBus.updateConfig { it.copy(pinchThreshold = thresh) }
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(pinchEnterThreshold = thresh))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.PEACE -> {
                 if (m.speedPalmPerSec < 0.65f && m.indexExtRatio > 1.02f && m.middleExtRatio > 1.02f &&
                     m.ringCurlRatio < 1.01f && m.pinkyCurlRatio < 1.01f
@@ -173,28 +157,24 @@ fun rememberCalibrationHolder(telemetry: TelemetryState, config: GestureConfig):
                     holder.calibSamples = updated
                     holder.statusMsg = "Hold Peace sign: ${updated.size}/16 frames"
                     if (updated.size >= 16) {
-                        val avgCurl = updated.average().toFloat()
-                        val curlThresh = (avgCurl + 0.04f).coerceIn(0.84f, 0.97f)
+                        val curlThresh = (updated.average().toFloat() + 0.04f).coerceIn(0.84f, 0.97f)
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(curlMaxRatio = curlThresh))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.FIST -> {
                 if (m.speedPalmPerSec < 0.65f && m.maxCurlRatio < 1.02f) {
                     val updated = holder.calibSamples + m.maxCurlRatio
                     holder.calibSamples = updated
                     holder.statusMsg = "Hold tight fist: ${updated.size}/16 frames"
                     if (updated.size >= 16) {
-                        val avgCurl = updated.average().toFloat()
-                        val curlThresh = (avgCurl + 0.04f).coerceIn(0.84f, 0.97f)
+                        val curlThresh = (updated.average().toFloat() + 0.04f).coerceIn(0.84f, 0.97f)
                         GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(curlMaxRatio = curlThresh))
                         holder.finishOrAdvance(target)
                     }
                 }
             }
-
             CalibrationTarget.NONE -> Unit
         }
     }
@@ -245,7 +225,7 @@ fun CalibrationControlsCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { holder.start(CalibrationTarget.OPEN_PALM, fullWizard = true) }
             ) {
-                Text(if (running) "Calibrate All 6 Commands (Guided)" else "Tap Start Above to Calibrate")
+                Text(if (running) "Calibrate All 6 Hand Commands" else "Tap Start Above to Calibrate")
             }
 
             if (holder.statusMsg.isNotEmpty() && config.calibrationTarget == CalibrationTarget.NONE) {
@@ -257,17 +237,33 @@ fun CalibrationControlsCard(
                 GestureActionBus.updateConfig { it.copy(autoLearnWeights = v) }
             }
             Text(
-                "Profile: Extend>${"%.2f".format(lw.extendMinRatio)} • Curl<${"%.2f".format(lw.curlMaxRatio)} • " +
-                    "Pinch<${"%.2f".format(lw.pinchEnterThreshold)} • Filter=${"%.2f".format(lw.filterMinCutoff)}Hz (${lw.samplesLearned} samples)",
+                "Profile: Ext>${"%.2f".format(lw.extendMinRatio)} • Curl<${"%.2f".format(lw.curlMaxRatio)} • " +
+                    "Pinch<${"%.2f".format(lw.pinchEnterThreshold)} • Filter=${"%.2f".format(lw.filterMinCutoff)}Hz",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF94A3B8)
             )
-            OutlinedButton(onClick = { GestureActionBus.requestResetWeights() }) {
-                Text("Reset Learned Profile")
-            }
+            OutlinedButton(onClick = { GestureActionBus.requestResetWeights() }) { Text("Reset Learned Profile") }
 
             HorizontalDivider()
+            Text("Eye Complement (Runs Only When Hand Down)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("Eye Status: ${telemetry.eyeStatus}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF38BDF8))
+            ToggleRow("Enable Eye Complement Mode", config.enableEyeComplement) { v ->
+                GestureActionBus.updateConfig { it.copy(enableEyeComplement = v) }
+            }
+            ToggleRow("Look Down → Auto-Scroll Page", config.enableEyeLookDownScroll) { v ->
+                GestureActionBus.updateConfig { it.copy(enableEyeLookDownScroll = v) }
+            }
+            ToggleRow("Double-Blink → Play/Pause", config.enableEyeDoubleBlinkMedia) { v ->
+                GestureActionBus.updateConfig { it.copy(enableEyeDoubleBlinkMedia = v) }
+            }
+            Text("Look-Down Sensitivity: ${"%.2f".format(config.eyeLookDownThreshold)}")
+            Slider(
+                value = config.eyeLookDownThreshold,
+                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(eyeLookDownThreshold = v) } },
+                valueRange = 0.35f..0.75f
+            )
 
+            HorizontalDivider()
             CommandCalibrateHeader("1. Open Palm (Ready Clutch)", enabled = running) {
                 holder.start(CalibrationTarget.OPEN_PALM, fullWizard = false)
             }
@@ -279,64 +275,37 @@ fun CalibrationControlsCard(
             )
 
             HorizontalDivider()
-
-            CommandCalibrateHeader("2. Swipe Up / Down (Scroll)", enabled = running) {
-                holder.start(CalibrationTarget.SWIPE_VERTICAL, fullWizard = false)
+            Text("2. Scrolling (1-Finger Virtual Trackpad)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            ToggleRow("1-Finger Up (☝️) → Smooth Scroll", config.enableIndexTrackScroll) { v ->
+                GestureActionBus.updateConfig { it.copy(enableIndexTrackScroll = v) }
             }
-            ToggleRow("Enable Vertical Scroll", config.enableSwipeUpDown) { v ->
+            ToggleRow("Legacy Vertical Air-Flicks", config.enableSwipeUpDown) { v ->
                 GestureActionBus.updateConfig { it.copy(enableSwipeUpDown = v) }
             }
             ToggleRow("Invert Vertical Scroll", config.invertScroll) { v ->
                 GestureActionBus.updateConfig { it.copy(invertScroll = v) }
             }
 
-            CommandCalibrateHeader("3. Swipe Left / Right (Page / Slide)", enabled = running) {
+            CommandCalibrateHeader("3. Swipe Left / Right (Slides)", enabled = running) {
                 holder.start(CalibrationTarget.SWIPE_HORIZONTAL, fullWizard = false)
             }
             ToggleRow("Enable Horizontal Swipe", config.enableSwipeLeftRight) { v ->
                 GestureActionBus.updateConfig { it.copy(enableSwipeLeftRight = v) }
             }
-            Text("Flick Speed Gate: ${"%.2f".format(config.swipeMinSpeed)}x palm/s")
-            Slider(
-                value = config.swipeMinSpeed,
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeMinSpeed = v) } },
-                valueRange = 0.85f..2.20f
-            )
-            Text("Flick Travel Distance: ${"%.2f".format(config.swipeThresholdPalm)}x palm")
+            Text("Flick Speed: ${"%.2f".format(config.swipeMinSpeed)}x/s • Travel: ${"%.2f".format(config.swipeThresholdPalm)}x")
             Slider(
                 value = config.swipeThresholdPalm,
                 onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeThresholdPalm = v) } },
                 valueRange = 0.25f..0.85f
             )
-            Text("Cooldown Lockout: ${config.cooldownMs} ms")
-            Slider(
-                value = config.cooldownMs.toFloat(),
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(cooldownMs = v.toLong()) } },
-                valueRange = 350f..1400f
-            )
 
             HorizontalDivider()
-
             CommandCalibrateHeader("4. Pinch & Drag (Volume)", enabled = running) {
                 holder.start(CalibrationTarget.PINCH, fullWizard = false)
             }
             ToggleRow("Enable Pinch Volume", config.enablePinchVolume) { v ->
                 GestureActionBus.updateConfig { it.copy(enablePinchVolume = v) }
             }
-            Text("Pinch Gap Threshold: ${"%.2f".format(config.pinchThreshold)}x palm")
-            Slider(
-                value = config.pinchThreshold,
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(pinchThreshold = v) } },
-                valueRange = 0.18f..0.40f
-            )
-            Text("Volume Step Base Interval: ${config.volumeTickBaseMs} ms")
-            Slider(
-                value = config.volumeTickBaseMs.toFloat(),
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(volumeTickBaseMs = v.toLong()) } },
-                valueRange = 160f..500f
-            )
-
-            HorizontalDivider()
 
             CommandCalibrateHeader("5. Peace Sign (Play / Pause)", enabled = running) {
                 holder.start(CalibrationTarget.PEACE, fullWizard = false)
@@ -344,14 +313,6 @@ fun CalibrationControlsCard(
             ToggleRow("Enable Peace → Play/Pause", config.enablePeacePlayPause) { v ->
                 GestureActionBus.updateConfig { it.copy(enablePeacePlayPause = v) }
             }
-            Text("Peace Hold Duration: ${config.peaceHoldMs} ms")
-            Slider(
-                value = config.peaceHoldMs.toFloat(),
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(peaceHoldMs = v.toLong()) } },
-                valueRange = 220f..850f
-            )
-
-            HorizontalDivider()
 
             CommandCalibrateHeader("6. Closed Fist (Back)", enabled = running) {
                 holder.start(CalibrationTarget.FIST, fullWizard = false)
@@ -359,15 +320,8 @@ fun CalibrationControlsCard(
             ToggleRow("Enable Fist → Back", config.enableFistBack) { v ->
                 GestureActionBus.updateConfig { it.copy(enableFistBack = v) }
             }
-            Text("Fist Hold Duration: ${config.fistHoldMs} ms")
-            Slider(
-                value = config.fistHoldMs.toFloat(),
-                onValueChange = { v -> GestureActionBus.updateConfig { it.copy(fistHoldMs = v.toLong()) } },
-                valueRange = 350f..1100f
-            )
 
             HorizontalDivider()
-
             Text("Ultrawide ROI Crop: ${(config.roiScale * 100).toInt()}%")
             Slider(
                 value = config.roiScale,
@@ -424,9 +378,7 @@ private fun CommandCalibrateHeader(title: String, enabled: Boolean, onCalibrate:
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        OutlinedButton(enabled = enabled, onClick = onCalibrate) {
-            Text("Calibrate")
-        }
+        OutlinedButton(enabled = enabled, onClick = onCalibrate) { Text("Calibrate") }
     }
 }
 
