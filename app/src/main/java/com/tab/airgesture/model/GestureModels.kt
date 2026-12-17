@@ -7,6 +7,7 @@ enum class ControllerState {
     PAUSED_CAMERA_IN_USE,
     IDLE,
     ARMED,
+    SCROLL_TRACK,
     PINCH_DRAG,
     COOLDOWN
 }
@@ -16,6 +17,8 @@ enum class GestureAction {
     SWIPE_RIGHT,
     SWIPE_UP,
     SWIPE_DOWN,
+    SCROLL_STEP_UP,
+    SCROLL_STEP_DOWN,
     PLAY_PAUSE,
     BACK,
     VOLUME_UP,
@@ -24,30 +27,12 @@ enum class GestureAction {
 
 enum class CalibrationTarget(val title: String, val instruction: String) {
     NONE("", ""),
-    OPEN_PALM(
-        "1/6 • Open Palm (Ready)",
-        "Hold all 5 fingers open and steady in front of the camera."
-    ),
-    SWIPE_VERTICAL(
-        "2/6 • Vertical Scroll (Up / Down)",
-        "Do 2 clear flicks: flick DOWN once, pause, then flick UP once."
-    ),
-    SWIPE_HORIZONTAL(
-        "3/6 • Horizontal Swipe (Left / Right)",
-        "Do 2 clear flicks: flick LEFT once, pause, then flick RIGHT once."
-    ),
-    PINCH(
-        "4/6 • Pinch (Volume Drag)",
-        "Pinch Thumb + Index together (keep middle/ring extended) and hold steady."
-    ),
-    PEACE(
-        "5/6 • Peace Sign (Play / Pause)",
-        "Hold Index + Middle fingers up (V sign) with Ring + Pinky curled."
-    ),
-    FIST(
-        "6/6 • Closed Fist (Back)",
-        "Make a tight Closed Fist and hold steady."
-    )
+    OPEN_PALM("1/6 • Open Palm (Ready)", "Hold all 5 fingers open and steady in front of the camera."),
+    SWIPE_VERTICAL("2/6 • Vertical Flick (Optional)", "Do 2 clear flicks: flick DOWN once, pause, then flick UP once."),
+    SWIPE_HORIZONTAL("3/6 • Horizontal Swipe (Left / Right)", "Do 2 clear flicks: flick LEFT once, pause, then flick RIGHT once."),
+    PINCH("4/6 • Pinch (Volume Drag)", "Pinch Thumb + Index together (keep middle/ring extended) and hold steady."),
+    PEACE("5/6 • Peace Sign (Play / Pause)", "Hold Index + Middle fingers up (V sign) with Ring + Pinky curled."),
+    FIST("6/6 • Closed Fist (Back)", "Make a tight Closed Fist and hold steady.")
 }
 
 data class Point2D(val x: Float, val y: Float)
@@ -91,11 +76,16 @@ data class GestureConfig(
     val fistHoldMs: Long = 600L,
     val autoLearnWeights: Boolean = true,
     val invertScroll: Boolean = false,
+    val enableIndexTrackScroll: Boolean = true,
     val enableSwipeLeftRight: Boolean = true,
-    val enableSwipeUpDown: Boolean = true,
+    val enableSwipeUpDown: Boolean = false, // Disabled by default in favor of 1-finger virtual scroll
     val enablePinchVolume: Boolean = true,
     val enablePeacePlayPause: Boolean = true,
     val enableFistBack: Boolean = true,
+    val enableEyeComplement: Boolean = true,
+    val enableEyeLookDownScroll: Boolean = true,
+    val enableEyeDoubleBlinkMedia: Boolean = true,
+    val eyeLookDownThreshold: Float = 0.50f,
     val useGpuDelegate: Boolean = false,
     val showDebugLandmarks: Boolean = true,
     val calibrationTarget: CalibrationTarget = CalibrationTarget.NONE
@@ -107,6 +97,7 @@ data class TelemetryState(
     val inferenceMs: Long = 0L,
     val fps: Int = 0,
     val lastAction: String = "None",
+    val eyeStatus: String = "Off",
     val landmarks: List<Point2D> = emptyList(),
     val palmScale: Float = 0f,
     val measurement: HandMeasurement? = null,
