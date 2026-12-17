@@ -417,4 +417,5 @@ fun AirGestureDashboard() {
                             )
                         }) { Text("App Info (Restricted)") }
                         Button(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_AC
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }) { Text("Open Settings") }
