@@ -21,6 +21,7 @@ class GestureClassifier(
     private var lastHandSeenAt = 0L
 
     private var openPalmStartAt = 0L
+    private var indexScrollStartAt = 0L
     private var peaceStartAt = 0L
     private var fistStartAt = 0L
     private var pinchCandidateStartAt = 0L
@@ -28,6 +29,8 @@ class GestureClassifier(
     private var swipeStart: Pair<Long, Point2D>? = null
     private var settledSinceMs: Long = 0L
 
+    private var scrollAnchorY = 0f
+    private var lastScrollTickAt = 0L
     private var pinchAnchorY = 0f
     private var lastVolTickAt = 0L
     private var prevRawKnuckle: Point2D? = null
@@ -62,7 +65,7 @@ class GestureClassifier(
         if (state != ControllerState.IDLE && nowMs - lastHandSeenAt > 4_000L) {
             state = ControllerState.IDLE
             stateEnteredAt = nowMs
-        } else if (state == ControllerState.PINCH_DRAG) {
+        } else if (state == ControllerState.PINCH_DRAG || state == ControllerState.SCROLL_TRACK) {
             state = ControllerState.ARMED
             stateEnteredAt = nowMs
         } else if (state == ControllerState.COOLDOWN && nowMs - stateEnteredAt > cooldownMs) {
@@ -108,6 +111,7 @@ class GestureClassifier(
             rPinky < curlThreshold
 
         val isOpenPalm = thumbExt && indexExt && middleExt && ringExt && pinkyExt
+        val isOneFingerPoint = indexExt && rMiddle < curlThreshold && rRing < curlThreshold && rPinky < curlThreshold
         val isPeace = indexExt && middleExt && rRing < curlThreshold && rPinky < curlThreshold
         val pinchRatio = dist(pts[4], pts[8]) / palmScale
         val isPinchPosture = pinchRatio < pinchThreshold && middleExt && ringExt
@@ -149,7 +153,6 @@ class GestureClassifier(
             trailDyPalm = trailDy
         )
 
-        // While calibrating, return raw measurements immediately without firing state actions
         if (config.calibrationTarget != CalibrationTarget.NONE) {
             return Output(ControllerState.ARMED, null, pts, palmScale, measurement)
         }
@@ -202,6 +205,34 @@ class GestureClassifier(
             return Output(state, null, pts, palmScale, measurement)
         }
 
+        // 1-Finger Virtual Scroll Trackpad mode (zero confusion, no flick guessing)
+        if (state == ControllerState.SCROLL_TRACK) {
+            if (!indexExt || isOpenPalm || allFourCurled || middleExt) {
+                state = ControllerState.ARMED
+                stateEnteredAt = nowMs
+                swipeStart = null
+                trail.clear()
+                return Output(state, null, pts, palmScale, measurement)
+            }
+            val dy = pts[8].y - scrollAnchorY
+            val deadzone = palmScale * 0.11f
+            var scrollAction: GestureAction? = null
+            if (abs(dy) > deadzone) {
+                val mag = ((abs(dy) - deadzone) / palmScale).coerceIn(0f, 1f)
+                val interval = (480L - (mag * 290f).toLong()).coerceIn(190L, 480L)
+                if (nowMs - lastScrollTickAt >= interval) {
+                    lastScrollTickAt = nowMs
+                    val fingerDown = dy > 0
+                    scrollAction = if (fingerDown xor config.invertScroll) {
+                        GestureAction.SCROLL_STEP_DOWN
+                    } else {
+                        GestureAction.SCROLL_STEP_UP
+                    }
+                }
+            }
+            return Output(state, scrollAction, pts, palmScale, measurement)
+        }
+
         if (state == ControllerState.PINCH_DRAG) {
             if (pinchRatio > (pinchThreshold + 0.14f) || allFourCurled) {
                 state = ControllerState.ARMED
@@ -229,10 +260,10 @@ class GestureClassifier(
             return Output(state, volAction, pts, palmScale, measurement)
         }
 
-        // 1. Velocity-Gated Motion-Segment Swipe Detection
+        // 1. Velocity-Gated Flick Detection (Horizontal Slides, optional Vertical)
         val anchor = swipeStart
         if (anchor == null) {
-            if (speed >= config.swipeMinSpeed && velRef != null) {
+            if (speed >= config.swipeMinSpeed && velRef != null && !isOneFingerPoint) {
                 swipeStart = velRef
                 clearHoldTimers()
             }
@@ -253,11 +284,7 @@ class GestureClassifier(
                     }
                     if (abs(dy) >= minTravel && abs(dy) > abs(dx) * 1.75f && config.enableSwipeUpDown) {
                         val handDown = dy > 0
-                        val action = if (handDown xor config.invertScroll) {
-                            GestureAction.SWIPE_DOWN
-                        } else {
-                            GestureAction.SWIPE_UP
-                        }
+                        val action = if (handDown xor config.invertScroll) GestureAction.SWIPE_DOWN else GestureAction.SWIPE_UP
                         return triggerCooldown(action, nowMs, pts, palmScale, measurement)
                     }
                 } else {
@@ -266,10 +293,25 @@ class GestureClassifier(
             }
         }
 
-        // 2. Stationary holds
+        // 2. Stationary Holds
         if (!isStationary) {
             clearHoldTimers()
             return Output(state, null, pts, palmScale, measurement)
+        }
+
+        if (config.enableIndexTrackScroll && isOneFingerPoint) {
+            if (indexScrollStartAt == 0L) indexScrollStartAt = nowMs
+            if (nowMs - indexScrollStartAt >= 180L) {
+                state = ControllerState.SCROLL_TRACK
+                stateEnteredAt = nowMs
+                scrollAnchorY = pts[8].y
+                lastScrollTickAt = 0L
+                swipeStart = null
+                clearHoldTimers()
+                return Output(state, null, pts, palmScale, measurement)
+            }
+        } else {
+            indexScrollStartAt = 0L
         }
 
         if (config.enablePinchVolume && isPinchPosture) {
@@ -329,6 +371,7 @@ class GestureClassifier(
 
     private fun clearHoldTimers() {
         openPalmStartAt = 0L
+        indexScrollStartAt = 0L
         peaceStartAt = 0L
         fistStartAt = 0L
         pinchCandidateStartAt = 0L
