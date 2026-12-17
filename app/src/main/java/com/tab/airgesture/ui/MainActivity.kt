@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,9 +36,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.tab.airgesture.model.CalibrationTarget
 import com.tab.airgesture.model.ControllerState
+import com.tab.airgesture.model.Point2D
 import com.tab.airgesture.service.AirGestureCameraService
+import com.tab.airgesture.service.CalibratedWeightsPayload
 import com.tab.airgesture.service.GestureActionBus
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,6 +96,172 @@ fun AirGestureDashboard() {
             PackageManager.PERMISSION_GRANTED
     }
 
+    // Guided Calibration State
+    var runFullWizard by remember { mutableStateOf(false) }
+    var calibrationStatusMsg by remember { mutableStateOf("") }
+    var calibSamples by remember { mutableStateOf(emptyList<Float>()) }
+    var swipePeaksSpeed by remember { mutableStateOf(emptyList<Float>()) }
+    var swipePeaksTravel by remember { mutableStateOf(emptyList<Float>()) }
+    var lastFlickCapturedMs by remember { mutableLongStateOf(0L) }
+
+    fun startCalibration(target: CalibrationTarget, fullWizard: Boolean) {
+        runFullWizard = fullWizard
+        calibSamples = emptyList()
+        swipePeaksSpeed = emptyList()
+        swipePeaksTravel = emptyList()
+        lastFlickCapturedMs = 0L
+        calibrationStatusMsg = "Waiting for hand..."
+        GestureActionBus.updateConfig { it.copy(calibrationTarget = target) }
+    }
+
+    fun finishOrAdvance(current: CalibrationTarget) {
+        calibSamples = emptyList()
+        swipePeaksSpeed = emptyList()
+        swipePeaksTravel = emptyList()
+        lastFlickCapturedMs = 0L
+        if (!runFullWizard) {
+            calibrationStatusMsg = "Calibrated ${current.title}!"
+            GestureActionBus.updateConfig { it.copy(calibrationTarget = CalibrationTarget.NONE) }
+            return
+        }
+        val next = when (current) {
+            CalibrationTarget.OPEN_PALM -> CalibrationTarget.SWIPE_VERTICAL
+            CalibrationTarget.SWIPE_VERTICAL -> CalibrationTarget.SWIPE_HORIZONTAL
+            CalibrationTarget.SWIPE_HORIZONTAL -> CalibrationTarget.PINCH
+            CalibrationTarget.PINCH -> CalibrationTarget.PEACE
+            CalibrationTarget.PEACE -> CalibrationTarget.FIST
+            CalibrationTarget.FIST, CalibrationTarget.NONE -> CalibrationTarget.NONE
+        }
+        if (next == CalibrationTarget.NONE) {
+            runFullWizard = false
+            calibrationStatusMsg = "All 6 commands calibrated and saved!"
+        }
+        GestureActionBus.updateConfig { it.copy(calibrationTarget = next) }
+    }
+
+    // Collect live calibration samples when a target is active
+    LaunchedEffect(telemetry.measurement, config.calibrationTarget) {
+        val target = config.calibrationTarget
+        val m = telemetry.measurement ?: return@LaunchedEffect
+        if (target == CalibrationTarget.NONE) return@LaunchedEffect
+
+        val now = SystemClock.uptimeMillis()
+        when (target) {
+            CalibrationTarget.OPEN_PALM -> {
+                if (m.speedPalmPerSec < 0.65f && m.minExtRatio > 0.98f) {
+                    val updated = calibSamples + m.minExtRatio
+                    calibSamples = updated
+                    calibrationStatusMsg = "Hold steady: ${updated.size}/16 frames"
+                    if (updated.size >= 16) {
+                        val avg = updated.average().toFloat()
+                        val calibratedExt = (avg * 0.90f).coerceIn(1.02f, 1.15f)
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(extendMinRatio = calibratedExt))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.SWIPE_VERTICAL -> {
+                if (now - lastFlickCapturedMs > 450L &&
+                    m.speedPalmPerSec > 0.95f &&
+                    abs(m.vy) > abs(m.vx) * 1.4f &&
+                    abs(m.trailDyPalm) > 0.25f
+                ) {
+                    lastFlickCapturedMs = now
+                    val speeds = swipePeaksSpeed + m.speedPalmPerSec
+                    val travels = swipePeaksTravel + abs(m.trailDyPalm)
+                    swipePeaksSpeed = speeds
+                    swipePeaksTravel = travels
+                    calibrationStatusMsg = "Captured vertical flick ${speeds.size}/2"
+                    if (speeds.size >= 2) {
+                        val minSpeed = (speeds.average().toFloat() * 0.52f).coerceIn(0.95f, 1.85f)
+                        val travel = (travels.average().toFloat() * 0.65f).coerceIn(0.28f, 0.72f)
+                        GestureActionBus.updateConfig {
+                            it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel)
+                        }
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(swipeMultiplier = travel))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.SWIPE_HORIZONTAL -> {
+                if (now - lastFlickCapturedMs > 450L &&
+                    m.speedPalmPerSec > 0.95f &&
+                    abs(m.vx) > abs(m.vy) * 1.4f &&
+                    abs(m.trailDxPalm) > 0.25f
+                ) {
+                    lastFlickCapturedMs = now
+                    val speeds = swipePeaksSpeed + m.speedPalmPerSec
+                    val travels = swipePeaksTravel + abs(m.trailDxPalm)
+                    swipePeaksSpeed = speeds
+                    swipePeaksTravel = travels
+                    calibrationStatusMsg = "Captured horizontal flick ${speeds.size}/2"
+                    if (speeds.size >= 2) {
+                        val minSpeed = ((config.swipeMinSpeed + speeds.average().toFloat() * 0.52f) * 0.5f)
+                            .coerceIn(0.95f, 1.85f)
+                        val travel = ((config.swipeThresholdPalm + travels.average().toFloat() * 0.65f) * 0.5f)
+                            .coerceIn(0.28f, 0.72f)
+                        GestureActionBus.updateConfig {
+                            it.copy(swipeMinSpeed = minSpeed, swipeThresholdPalm = travel)
+                        }
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(swipeMultiplier = travel))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.PINCH -> {
+                if (m.speedPalmPerSec < 0.65f && m.pinchRatio < 0.42f) {
+                    val updated = calibSamples + m.pinchRatio
+                    calibSamples = updated
+                    calibrationStatusMsg = "Hold pinch steady: ${updated.size}/16 frames"
+                    if (updated.size >= 16) {
+                        val avgPinch = updated.average().toFloat()
+                        val thresh = (avgPinch + 0.08f).coerceIn(0.20f, 0.38f)
+                        GestureActionBus.updateConfig { it.copy(pinchThreshold = thresh) }
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(pinchEnterThreshold = thresh))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.PEACE -> {
+                if (m.speedPalmPerSec < 0.65f && m.indexExtRatio > 1.02f && m.middleExtRatio > 1.02f &&
+                    m.ringCurlRatio < 1.01f && m.pinkyCurlRatio < 1.01f
+                ) {
+                    val updated = calibSamples + maxOf(m.ringCurlRatio, m.pinkyCurlRatio)
+                    calibSamples = updated
+                    calibrationStatusMsg = "Hold Peace sign: ${updated.size}/16 frames"
+                    if (updated.size >= 16) {
+                        val avgCurl = updated.average().toFloat()
+                        val curlThresh = (avgCurl + 0.04f).coerceIn(0.84f, 0.97f)
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(curlMaxRatio = curlThresh))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.FIST -> {
+                if (m.speedPalmPerSec < 0.65f && m.maxCurlRatio < 1.02f) {
+                    val updated = calibSamples + m.maxCurlRatio
+                    calibSamples = updated
+                    calibrationStatusMsg = "Hold tight fist: ${updated.size}/16 frames"
+                    if (updated.size >= 16) {
+                        val avgCurl = updated.average().toFloat()
+                        val curlThresh = (avgCurl + 0.04f).coerceIn(0.84f, 0.97f)
+                        GestureActionBus.applyCalibratedWeights(CalibratedWeightsPayload(curlMaxRatio = curlThresh))
+                        finishOrAdvance(target)
+                    }
+                }
+            }
+
+            CalibrationTarget.NONE -> Unit
+        }
+    }
+
+    val running = telemetry.state != ControllerState.STOPPED
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -104,6 +275,37 @@ fun AirGestureDashboard() {
             fontWeight = FontWeight.Bold
         )
 
+        // Active Calibration Wizard Panel
+        if (config.calibrationTarget != CalibrationTarget.NONE) {
+            val target = config.calibrationTarget
+            val progress = when (target) {
+                CalibrationTarget.SWIPE_VERTICAL, CalibrationTarget.SWIPE_HORIZONTAL ->
+                    (swipePeaksSpeed.size / 2f).coerceIn(0f, 1f)
+                else -> (calibSamples.size / 16f).coerceIn(0f, 1f)
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF172554))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(target.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(target.instruction, style = MaterialTheme.typography.bodyMedium)
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Text(calibrationStatusMsg, style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
+                    HandSkeletonBox(landmarks = telemetry.landmarks, heightDp = 150)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = {
+                            runFullWizard = false
+                            GestureActionBus.updateConfig { it.copy(calibrationTarget = CalibrationTarget.NONE) }
+                        }) { Text("Cancel") }
+                        if (runFullWizard) {
+                            TextButton(onClick = { finishOrAdvance(target) }) { Text("Skip Step") }
+                        }
+                    }
+                }
+            }
+        }
+
         // Status + Controls
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -114,7 +316,6 @@ fun AirGestureDashboard() {
                 Text("Last Action: ${telemetry.lastAction}", style = MaterialTheme.typography.bodyMedium)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val running = telemetry.state != ControllerState.STOPPED
                     Button(
                         enabled = hasCamera && !running,
                         onClick = {
@@ -144,6 +345,7 @@ fun AirGestureDashboard() {
                     OutlinedButton(
                         enabled = running,
                         onClick = {
+                            GestureActionBus.updateConfig { it.copy(calibrationTarget = CalibrationTarget.NONE) }
                             context.startService(
                                 Intent(context, AirGestureCameraService::class.java)
                                     .setAction(AirGestureCameraService.ACTION_STOP)
@@ -154,7 +356,7 @@ fun AirGestureDashboard() {
             }
         }
 
-        // Built-in Horizontal Carousel + Vertical Scroll Sandbox
+        // Built-in Swipe Test Strip
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Swipe Test Strip (Flick Left/Right or Up/Down)", style = MaterialTheme.typography.titleSmall)
@@ -162,7 +364,7 @@ fun AirGestureDashboard() {
                     items(15) { index ->
                         Box(
                             modifier = Modifier
-                                .size(width = 140.dp, height = 76.dp)
+                                .size(width = 140.dp, height = 72.dp)
                                 .background(
                                     if (index % 2 == 0) Color(0xFF1E3A5F) else Color(0xFF284B63),
                                     RoundedCornerShape(10.dp)
@@ -215,138 +417,4 @@ fun AirGestureDashboard() {
                             )
                         }) { Text("App Info (Restricted)") }
                         Button(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }) { Text("Open Settings") }
-                    }
-                }
-
-                if (!isBatteryUnrestricted) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("One UI Battery: Restricted")
-                        OutlinedButton(onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                            )
-                        }) { Text("Set Unrestricted") }
-                    }
-                }
-            }
-        }
-
-        // Live Landmark Canvas
-        if (config.showDebugLandmarks) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Live Hand Landmark Preview (ROI Normalized)", style = MaterialTheme.typography.titleSmall)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp)
-                            .background(Color(0xFF12141A), RoundedCornerShape(12.dp))
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val pts = telemetry.landmarks
-                            if (pts.size == 21) {
-                                HandLandmarker.HAND_CONNECTIONS.forEach { conn ->
-                                    val s = pts[conn.start()]
-                                    val e = pts[conn.end()]
-                                    drawLine(
-                                        color = Color(0xFF38BDF8),
-                                        start = Offset(s.x * size.width, s.y * size.height),
-                                        end = Offset(e.x * size.width, e.y * size.height),
-                                        strokeWidth = 4f
-                                    )
-                                }
-                                pts.forEachIndexed { idx, p ->
-                                    drawCircle(
-                                        color = if (idx == 4 || idx == 8) Color(0xFFFACC15) else Color(0xFF34D399),
-                                        radius = 6f,
-                                        center = Offset(p.x * size.width, p.y * size.height)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Self-Learning & Calibration
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Self-Learning & Calibration", style = MaterialTheme.typography.titleMedium)
-
-                val lw = telemetry.learnedWeights
-                ToggleRow("Auto-Learn Jitter & Anatomy", config.autoLearnWeights) { v ->
-                    GestureActionBus.updateConfig { it.copy(autoLearnWeights = v) }
-                }
-                Text(
-                    "Learned: Filter=${"%.2f".format(lw.filterMinCutoff)}Hz • Pinch=${"%.2f".format(lw.pinchEnterThreshold)} • " +
-                        "Curl<${"%.2f".format(lw.curlMaxRatio)} (${lw.samplesLearned} samples)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF94A3B8)
-                )
-                OutlinedButton(onClick = { GestureActionBus.requestResetWeights() }) {
-                    Text("Reset Learned Profile")
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                Text("Ultrawide ROI Crop: ${(config.roiScale * 100).toInt()}%")
-                Slider(
-                    value = config.roiScale,
-                    onValueChange = { v -> GestureActionBus.updateConfig { it.copy(roiScale = v) } },
-                    valueRange = 0.50f..1.0f
-                )
-
-                Text("Flick Travel Threshold: ${"%.2f".format(config.swipeThresholdPalm)}x palm")
-                Slider(
-                    value = config.swipeThresholdPalm,
-                    onValueChange = { v -> GestureActionBus.updateConfig { it.copy(swipeThresholdPalm = v) } },
-                    valueRange = 0.25f..0.90f
-                )
-
-                Text("Cooldown Lockout: ${config.cooldownMs} ms")
-                Slider(
-                    value = config.cooldownMs.toFloat(),
-                    onValueChange = { v -> GestureActionBus.updateConfig { it.copy(cooldownMs = v.toLong()) } },
-                    valueRange = 400f..1500f
-                )
-
-                ToggleRow("Invert Vertical Scroll", config.invertScroll) { v ->
-                    GestureActionBus.updateConfig { it.copy(invertScroll = v) }
-                }
-                ToggleRow("Experimental Mali GPU Delegate", config.useGpuDelegate) { v ->
-                    GestureActionBus.updateConfig { it.copy(useGpuDelegate = v) }
-                }
-                ToggleRow("Show Live Landmark Preview", config.showDebugLandmarks) { v ->
-                    GestureActionBus.updateConfig { it.copy(showDebugLandmarks = v) }
-                }
-                ToggleRow("Peace Sign → Play/Pause", config.enablePeacePlayPause) { v ->
-                    GestureActionBus.updateConfig { it.copy(enablePeacePlayPause = v) }
-                }
-                ToggleRow("Closed Fist → Back", config.enableFistBack) { v ->
-                    GestureActionBus.updateConfig { it.copy(enableFistBack = v) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
+                            context.startActivity(Intent(Settings.ACTION_AC
