@@ -28,6 +28,7 @@ import com.tab.airgesture.model.CalibrationTarget
 import com.tab.airgesture.model.ControllerState
 import com.tab.airgesture.ui.MainActivity
 import com.tab.airgesture.vision.AdaptiveWeightManager
+import com.tab.airgesture.vision.FaceEyeEngine
 import com.tab.airgesture.vision.GestureClassifier
 import com.tab.airgesture.vision.HandLandmarkerEngine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -41,11 +42,14 @@ class AirGestureCameraService : LifecycleService() {
     private lateinit var weightManager: AdaptiveWeightManager
     private lateinit var classifier: GestureClassifier
     private lateinit var engine: HandLandmarkerEngine
+    private lateinit var faceEyeEngine: FaceEyeEngine
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var isUserPaused = false
     private var lastAnalyzedFrameMs = 0L
+    private var lastEyeFrameMs = 0L
+    private var lastHandSeenMs = 0L
     private var fpsWindowStart = 0L
     private var fpsFrames = 0
     private var currentFps = 0
@@ -92,9 +96,28 @@ class AirGestureCameraService : LifecycleService() {
             }
         }
 
+        faceEyeEngine = FaceEyeEngine(
+            context = this,
+            configProvider = { GestureActionBus.config.value }
+        ) { action, status ->
+            val cfg = GestureActionBus.config.value
+            if (cfg.calibrationTarget == CalibrationTarget.NONE && action != null) {
+                GestureActionBus.emitAction(action)
+            }
+            GestureActionBus.updateTelemetry {
+                it.copy(
+                    eyeStatus = status,
+                    lastAction = action?.name ?: it.lastAction
+                )
+            }
+        }
+        faceEyeEngine.init()
+
         engine = HandLandmarkerEngine(this) { points, latencyMs, delegateName ->
             val now = SystemClock.uptimeMillis()
             val cfg = GestureActionBus.config.value
+
+            if (points.isNotEmpty()) lastHandSeenMs = now
 
             val out = if (points.isEmpty()) {
                 classifier.onNoHand(now, cfg.cooldownMs)
@@ -102,7 +125,6 @@ class AirGestureCameraService : LifecycleService() {
                 classifier.process(points, now, cfg)
             }
 
-            // Suppress real touch injection while calibrating
             if (cfg.calibrationTarget == CalibrationTarget.NONE) {
                 out.action?.let { GestureActionBus.emitAction(it) }
             }
@@ -114,12 +136,19 @@ class AirGestureCameraService : LifecycleService() {
                 fpsWindowStart = now
             }
 
+            val eyeLabel = when {
+                !cfg.enableEyeComplement -> "Off"
+                points.isNotEmpty() -> "Yielded (Hand)"
+                else -> GestureActionBus.telemetry.value.eyeStatus
+            }
+
             GestureActionBus.updateTelemetry {
                 it.copy(
                     state = if (isUserPaused) ControllerState.PAUSED_USER else out.state,
                     activeDelegate = delegateName,
                     inferenceMs = latencyMs,
                     fps = currentFps,
+                    eyeStatus = eyeLabel,
                     lastAction = out.action?.name ?: it.lastAction,
                     landmarks = out.smoothedLandmarks,
                     palmScale = out.palmScale,
@@ -163,9 +192,7 @@ class AirGestureCameraService : LifecycleService() {
                 GestureActionBus.updateTelemetry { it.copy(state = ControllerState.IDLE) }
                 refreshNotification()
             }
-            ACTION_STOP -> {
-                stopSelf()
-            }
+            ACTION_STOP -> stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -199,29 +226,39 @@ class AirGestureCameraService : LifecycleService() {
                         return@setAnalyzer
                     }
                     val now = SystemClock.uptimeMillis()
+                    val cfg = GestureActionBus.config.value
                     val currentState = GestureActionBus.telemetry.value.state
-                    val isCalibrating = GestureActionBus.config.value.calibrationTarget != CalibrationTarget.NONE
-                    val minIntervalMs = if (currentState == ControllerState.IDLE && !isCalibrating) 90L else 25L
+                    val isCalibrating = cfg.calibrationTarget != CalibrationTarget.NONE
+
+                    // Additive Eye Complement runs ONLY when hand is absent (IDLE) & never competes with active hand gestures
+                    val shouldRunEye = cfg.enableEyeComplement &&
+                        !isCalibrating &&
+                        currentState == ControllerState.IDLE &&
+                        (now - lastHandSeenMs > 450L) &&
+                        (now - lastEyeFrameMs >= 145L) &&
+                        !faceEyeEngine.isBusy()
+
+                    if (shouldRunEye) {
+                        lastEyeFrameMs = now
+                        faceEyeEngine.processFrame(proxy)
+                        return@setAnalyzer
+                    }
+
+                    val minIntervalMs = if (currentState == ControllerState.IDLE && !isCalibrating) 95L else 25L
                     if (now - lastAnalyzedFrameMs < minIntervalMs) {
                         proxy.close()
                         return@setAnalyzer
                     }
                     lastAnalyzedFrameMs = now
-                    engine.processFrame(proxy, GestureActionBus.config.value.roiScale)
+                    engine.processFrame(proxy, cfg.roiScale)
                 }
 
-                val camera = provider.bindToLifecycle(
-                    this,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
-                    analysis
-                )
+                val camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                 boundCamera = camera
 
                 camera.cameraInfo.cameraState.observe(this) { camState ->
                     if (camState.type == CameraState.Type.CLOSED && camState.error != null) {
-                        GestureActionBus.updateTelemetry {
-                            it.copy(state = ControllerState.PAUSED_CAMERA_IN_USE)
-                        }
+                        GestureActionBus.updateTelemetry { it.copy(state = ControllerState.PAUSED_CAMERA_IN_USE) }
                     }
                 }
 
@@ -240,41 +277,32 @@ class AirGestureCameraService : LifecycleService() {
     private fun startForegroundCompat() {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            )
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
     private fun refreshNotification() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification())
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val toggleAction = if (isUserPaused) ACTION_RESUME else ACTION_PAUSE
         val toggleTitle = if (isUserPaused) "Resume" else "Pause"
         val togglePending = PendingIntent.getService(
-            this, 1, Intent(this, AirGestureCameraService::class.java).setAction(toggleAction),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 1, Intent(this, AirGestureCameraService::class.java).setAction(toggleAction), PendingIntent.FLAG_IMMUTABLE
         )
         val stopPending = PendingIntent.getService(
-            this, 2, Intent(this, AirGestureCameraService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 2, Intent(this, AirGestureCameraService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("AirGesture Controller")
-            .setContentText(if (isUserPaused) "Paused (camera idle)" else "Monitoring front camera")
+            .setContentText(if (isUserPaused) "Paused (camera idle)" else "Monitoring Hand + Eye")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(0, toggleTitle, togglePending)
@@ -283,11 +311,7 @@ class AirGestureCameraService : LifecycleService() {
     }
 
     private fun createNotificationChannel() {
-        val ch = NotificationChannel(
-            CHANNEL_ID,
-            "AirGesture Camera Service",
-            NotificationManager.IMPORTANCE_LOW
-        )
+        val ch = NotificationChannel(CHANNEL_ID, "AirGesture Camera Service", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
@@ -296,9 +320,10 @@ class AirGestureCameraService : LifecycleService() {
         unregisterReceiver(screenReceiver)
         unbindCamera()
         engine.close()
+        faceEyeEngine.close()
         analyzerExecutor.shutdown()
         GestureActionBus.updateTelemetry {
-            it.copy(state = ControllerState.STOPPED, landmarks = emptyList(), fps = 0, measurement = null)
+            it.copy(state = ControllerState.STOPPED, landmarks = emptyList(), fps = 0, eyeStatus = "Off", measurement = null)
         }
     }
 
