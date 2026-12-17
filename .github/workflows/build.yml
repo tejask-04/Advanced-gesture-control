@@ -23,11 +23,13 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Download MediaPipe HandLandmarker model
+      - name: Download MediaPipe Hand & Face models
         run: |
           mkdir -p app/src/main/assets
           curl -fSL "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task" \
             -o app/src/main/assets/hand_landmarker.task
+          curl -fSL "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task" \
+            -o app/src/main/assets/face_landmarker.task
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
