@@ -22,7 +22,51 @@ enum class GestureAction {
     VOLUME_DOWN
 }
 
+enum class CalibrationTarget(val title: String, val instruction: String) {
+    NONE("", ""),
+    OPEN_PALM(
+        "1/6 • Open Palm (Ready)",
+        "Hold all 5 fingers open and steady in front of the camera."
+    ),
+    SWIPE_VERTICAL(
+        "2/6 • Vertical Scroll (Up / Down)",
+        "Do 2 clear flicks: flick DOWN once, pause, then flick UP once."
+    ),
+    SWIPE_HORIZONTAL(
+        "3/6 • Horizontal Swipe (Left / Right)",
+        "Do 2 clear flicks: flick LEFT once, pause, then flick RIGHT once."
+    ),
+    PINCH(
+        "4/6 • Pinch (Volume Drag)",
+        "Pinch Thumb + Index together (keep middle/ring extended) and hold steady."
+    ),
+    PEACE(
+        "5/6 • Peace Sign (Play / Pause)",
+        "Hold Index + Middle fingers up (V sign) with Ring + Pinky curled."
+    ),
+    FIST(
+        "6/6 • Closed Fist (Back)",
+        "Make a tight Closed Fist and hold steady."
+    )
+}
+
 data class Point2D(val x: Float, val y: Float)
+
+data class HandMeasurement(
+    val palmScale: Float = 0f,
+    val minExtRatio: Float = 0f,
+    val maxCurlRatio: Float = 0f,
+    val indexExtRatio: Float = 0f,
+    val middleExtRatio: Float = 0f,
+    val ringCurlRatio: Float = 0f,
+    val pinkyCurlRatio: Float = 0f,
+    val pinchRatio: Float = 0f,
+    val vx: Float = 0f,
+    val vy: Float = 0f,
+    val speedPalmPerSec: Float = 0f,
+    val trailDxPalm: Float = 0f,
+    val trailDyPalm: Float = 0f
+)
 
 data class LearnedWeights(
     val swipeMultiplier: Float = 0.42f,
@@ -40,6 +84,11 @@ data class GestureConfig(
     val armHoldMs: Long = 500L,
     val cooldownMs: Long = 650L,
     val swipeThresholdPalm: Float = 0.42f,
+    val swipeMinSpeed: Float = 1.30f,
+    val pinchThreshold: Float = 0.28f,
+    val volumeTickBaseMs: Long = 320L,
+    val peaceHoldMs: Long = 420L,
+    val fistHoldMs: Long = 600L,
     val autoLearnWeights: Boolean = true,
     val invertScroll: Boolean = false,
     val enableSwipeLeftRight: Boolean = true,
@@ -48,7 +97,8 @@ data class GestureConfig(
     val enablePeacePlayPause: Boolean = true,
     val enableFistBack: Boolean = true,
     val useGpuDelegate: Boolean = false,
-    val showDebugLandmarks: Boolean = true
+    val showDebugLandmarks: Boolean = true,
+    val calibrationTarget: CalibrationTarget = CalibrationTarget.NONE
 )
 
 data class TelemetryState(
@@ -59,6 +109,7 @@ data class TelemetryState(
     val lastAction: String = "None",
     val landmarks: List<Point2D> = emptyList(),
     val palmScale: Float = 0f,
+    val measurement: HandMeasurement? = null,
     val learnedWeights: LearnedWeights = LearnedWeights(),
     val isAccessibilityConnected: Boolean = false
 )
