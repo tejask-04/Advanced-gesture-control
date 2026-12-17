@@ -19,8 +19,25 @@ class AdaptiveWeightManager(context: Context) {
     private var pendingActionTimeMs: Long = 0L
 
     @Synchronized
+    fun applyCalibrated(
+        extendMinRatio: Float? = null,
+        curlMaxRatio: Float? = null,
+        pinchEnterThreshold: Float? = null,
+        swipeMultiplier: Float? = null
+    ): LearnedWeights {
+        current = current.copy(
+            extendMinRatio = extendMinRatio?.coerceIn(1.01f, 1.18f) ?: current.extendMinRatio,
+            curlMaxRatio = curlMaxRatio?.coerceIn(0.82f, 0.98f) ?: current.curlMaxRatio,
+            pinchEnterThreshold = pinchEnterThreshold?.coerceIn(0.18f, 0.40f) ?: current.pinchEnterThreshold,
+            swipeMultiplier = swipeMultiplier?.coerceIn(0.28f, 0.85f) ?: current.swipeMultiplier,
+            samplesLearned = current.samplesLearned + 1
+        )
+        persistNow()
+        return current
+    }
+
+    @Synchronized
     fun observeRestingNoise(jitterNormalized: Float, palmScale: Float) {
-        // Low jitter (<0.008) -> higher cutoff (snappier); high jitter (>0.025) -> lower cutoff (smoother)
         val noiseRatio = ((jitterNormalized - 0.006f) / 0.022f).coerceIn(0f, 1f)
         val targetCutoff = (2.10f - noiseRatio * 1.30f).coerceIn(0.75f, 2.20f)
         val targetBeta = (0.18f - noiseRatio * 0.11f).coerceIn(0.05f, 0.22f)
@@ -64,38 +81,10 @@ class AdaptiveWeightManager(context: Context) {
     }
 
     @Synchronized
-    fun observeSwipe(action: GestureAction, peakDisplacementRatio: Float, cooldownMs: Long) {
-        val now = SystemClock.uptimeMillis()
-        val prev = pendingAction
-        if (prev != null && isOpposite(prev, action) && (now - pendingActionTimeMs) <= (cooldownMs + 1_200L)) {
-            // Immediate reversal detected -> previous threshold was too sensitive
-            current = current.copy(
-                swipeMultiplier = (current.swipeMultiplier + 0.03f).coerceIn(0.32f, 0.85f),
-                samplesLearned = current.samplesLearned + 1
-            )
-            pendingAction = null
-            persistNow()
-            return
-        }
-
-        // Commit previous un-reversed swipe if enough time passed
-        commitPendingSwipeIfMature(now, cooldownMs)
-
-        pendingAction = action
-        pendingPeakSwipeRatio = peakDisplacementRatio
-        pendingActionTimeMs = now
-    }
-
-    @Synchronized
     fun tick(nowMs: Long, cooldownMs: Long) {
-        commitPendingSwipeIfMature(nowMs, cooldownMs)
-    }
-
-    private fun commitPendingSwipeIfMature(nowMs: Long, cooldownMs: Long) {
         val pending = pendingAction ?: return
         if (nowMs - pendingActionTimeMs > cooldownMs + 1_400L) {
-            // Un-reversed intentional swipe: adapt toward ~62% of peak amplitude
-            val target = (pendingPeakSwipeRatio * 0.62f).coerceIn(0.32f, 0.85f)
+            val target = (pendingPeakSwipeRatio * 0.62f).coerceIn(0.30f, 0.85f)
             current = current.copy(
                 swipeMultiplier = ema(current.swipeMultiplier, target, 0.06f),
                 samplesLearned = current.samplesLearned + 1
@@ -112,12 +101,6 @@ class AdaptiveWeightManager(context: Context) {
         persistNow()
         return current
     }
-
-    private fun isOpposite(a: GestureAction, b: GestureAction): Boolean =
-        (a == GestureAction.SWIPE_LEFT && b == GestureAction.SWIPE_RIGHT) ||
-            (a == GestureAction.SWIPE_RIGHT && b == GestureAction.SWIPE_LEFT) ||
-            (a == GestureAction.SWIPE_UP && b == GestureAction.SWIPE_DOWN) ||
-            (a == GestureAction.SWIPE_DOWN && b == GestureAction.SWIPE_UP)
 
     private fun ema(old: Float, target: Float, alpha: Float): Float = old + alpha * (target - old)
 
@@ -141,10 +124,10 @@ class AdaptiveWeightManager(context: Context) {
     }
 
     private fun load(): LearnedWeights = LearnedWeights(
-        swipeMultiplier = prefs.getFloat("swipeMultiplier", 0.48f).coerceIn(0.32f, 0.85f),
-        pinchEnterThreshold = prefs.getFloat("pinchEnterThreshold", 0.28f).coerceIn(0.20f, 0.38f),
-        extendMinRatio = prefs.getFloat("extendMinRatio", 1.04f).coerceIn(1.02f, 1.16f),
-        curlMaxRatio = prefs.getFloat("curlMaxRatio", 0.96f).coerceIn(0.84f, 0.97f),
+        swipeMultiplier = prefs.getFloat("swipeMultiplier", 0.42f).coerceIn(0.28f, 0.85f),
+        pinchEnterThreshold = prefs.getFloat("pinchEnterThreshold", 0.28f).coerceIn(0.18f, 0.40f),
+        extendMinRatio = prefs.getFloat("extendMinRatio", 1.04f).coerceIn(1.01f, 1.18f),
+        curlMaxRatio = prefs.getFloat("curlMaxRatio", 0.96f).coerceIn(0.82f, 0.98f),
         filterMinCutoff = prefs.getFloat("filterMinCutoff", 1.40f).coerceIn(0.75f, 2.20f),
         filterBeta = prefs.getFloat("filterBeta", 0.12f).coerceIn(0.05f, 0.22f),
         avgPalmScale = prefs.getFloat("avgPalmScale", 0.18f),
